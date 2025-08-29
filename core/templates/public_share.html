@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="flex flex-col items-center justify-center min-h-screen bg-gray-100 p-4">
+    <div class="bg-white p-8 rounded-lg shadow-lg w-full max-w-2xl text-center">
+        <h1 class="text-2xl font-bold mb-4">Shared File</h1>
+        
+        {% if file_type and file_type|slice:":5" == 'image' %}
+            <img src="{{ message.file.url }}" alt="Shared image" class="max-w-full h-auto mx-auto rounded-lg shadow-md">
+        {% elif file_type and file_type|slice:":5" == 'video' %}
+            <video src="{{ message.file.url }}" controls class="w-full rounded-lg shadow-md"></video>
+        {% elif file_type and file_type|slice:":5" == 'audio' %}
+            <audio src="{{ message.file.url }}" controls class="w-full"></audio>
+        {% else %}
+            <p class="mb-4">This is a shared file. Click the button below to download it.</p>
+        {% endif %}
+
+        <a href="{{ message.file.url }}" download class="mt-6 inline-block bg-blue-500 text-white font-bold py-3 px-6 rounded-lg text-lg hover:bg-blue-600 transition duration-300 ease-in-out">
+            Download File
+        </a>
+        <p class="text-xs text-gray-500 mt-2">Filename: {{ message.file.name|slice:"11:" }}</p>
+    </div>
+</div>
+{% endblock %}

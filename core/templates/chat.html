@@ -1,0 +1,244 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="flex h-screen">
+    <div class="w-1/4 bg-white border-r">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="text-lg font-bold">Chats</h2>
+            <div>
+                <a href="{% url 'create_group' %}" class="text-blue-500 hover:text-blue-700 mr-4">+ New Group</a>
+                <a href="{% url 'logout' %}" class="text-red-500 hover:text-red-700">Logout</a>
+            </div>
+        </div>
+        <div class="overflow-y-auto">
+            {% for convo in conversations %}
+                {% if convo.type == 'user' %}
+                    <a href="{% url 'chat' convo.obj.id %}" class="block p-4 border-b {% if convo.obj.id == recipient.id %}bg-gray-200{% else %}hover:bg-gray-100{% endif %}">
+                        <p class="font-bold">{{ convo.obj.username }}</p>
+                        {% if convo.last_message %}
+                            <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                {% if convo.last_message.sender == request.user %}You: {% endif %}{{ convo.last_message.content }}
+                            </p>
+                        {% endif %}
+                    </a>
+                {% elif convo.type == 'group' %}
+                    <a href="{% url 'group_chat' convo.obj.id %}" class="block p-4 border-b hover:bg-gray-100">
+                        <p class="font-bold">{{ convo.obj.name }}</p>
+                        {% if convo.last_message %}
+                            <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                {% if convo.last_message.sender == request.user %}You:{% else %}{{ convo.last_message.sender.username }}:{% endif %} {{ convo.last_message.content }}
+                            </p>
+                        {% endif %}
+                    </a>
+                {% endif %}
+            {% endfor %}
+        </div>
+    </div>
+    <div class="w-3/4 flex flex-col">
+        <div class="p-4 bg-green-500 text-white flex justify-between items-center">
+            <h2>{{ recipient.username }}</h2>
+        </div>
+        <div id="chat-log" class="flex-1 p-4 overflow-y-auto bg-gray-50">
+            {% for msg in messages %}
+            <div data-message-id="{{ msg.id }}" class="message-item mb-2 p-2 rounded max-w-xs {% if msg.sender == request.user %}bg-green-100 ml-auto{% else %}bg-white mr-auto{% endif %}">
+                {% if msg.file %}
+                    {% with file_type=msg.file.url|slice:"-3" %}
+                        {% if file_type == 'jpg' or file_type == 'png' or file_type == 'gif' or file_type == 'jpeg' %}
+                            <img src="{{ msg.file.url }}" class="max-w-xs rounded mt-1">
+                        {% elif file_type == 'mp4' or file_type == 'webm' %}
+                            <video src="{{ msg.file.url }}" controls class="max-w-xs rounded mt-1"></video>
+                        {% elif file_type == 'mp3' or file_type == 'wav' or file_type == 'ogg' %}
+                            <audio src="{{ msg.file.url }}" controls class="w-full mt-1"></audio>
+                        {% else %}
+                            <a href="{{ msg.file.url }}" target="_blank" class="text-blue-600 underline block mt-1">Download {{ msg.file.name|slice:"11:" }}</a>
+                        {% endif %}
+                    {% endwith %}
+                {% endif %}
+                {% if msg.content %}
+                    <p class="break-words mt-1">{{ msg.content }}</p>
+                {% endif %}
+                <div class="flex items-center justify-end text-xs text-gray-500 text-right mt-1">
+                    {{ msg.timestamp|date:"H:i" }}
+                    {% if msg.sender == request.user %}
+                        <span class="status-icon inline-block ml-2">{% if recipient in msg.read_by.all %}✓✓{% else %}✓{% endif %}</span>
+                    {% endif %}
+                    {% if msg.file %}
+                        <button onclick="shareMessage({{ msg.id }})" class="ml-2 hover:text-blue-500" title="Share file">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path d="M15 8a3 3 0 10-2.977-2.63l-4.94 2.47a3 3 0 100 4.319l4.94 2.47a3 3 0 10.895-1.789l-4.94-2.47a3.027 3.027 0 000-.74l4.94-2.47C13.456 7.68 14.19 8 15 8z" /></svg>
+                        </button>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="p-4 border-t flex items-center">
+            <label for="file-input" class="cursor-pointer p-2 mr-2 text-gray-500 hover:text-gray-700"><svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" /></svg></label>
+            <input id="file-input" type="file" class="hidden">
+            <input id="chat-message-input" type="text" placeholder="Type a message..." class="flex-1 p-2 border rounded-l">
+            <button id="chat-message-submit" class="bg-green-500 text-white p-2 rounded-r hover:bg-green-600">Send</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // HTTP Long-Polling Implementation
+    (function () {
+        const recipientId = {{ recipient.id }};
+        const currentUserId = {{ request.user.id }};
+        const chatLog = document.querySelector('#chat-log');
+        const messageInput = document.querySelector('#chat-message-input');
+        const messageSubmit = document.querySelector('#chat-message-submit');
+        const fileInput = document.querySelector('#file-input');
+
+        // The last timestamp from the server-rendered messages
+        let lastTimestamp = '{{ last_msg_timestamp|default_if_none:"" }}';
+
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+        const csrfToken = getCookie('csrftoken');
+
+        function renderMessage(msg) {
+            const existingMsgEl = document.querySelector(`[data-message-id="${msg.id}"]`);
+            if (existingMsgEl) {
+                if (msg.is_read) {
+                    const statusIcon = existingMsgEl.querySelector('.status-icon');
+                    if (statusIcon && statusIcon.innerHTML !== '✓✓') {
+                        statusIcon.innerHTML = '✓✓';
+                    }
+                }
+                return;
+            }
+
+            const isCurrentUser = msg.sender_id === currentUserId;
+            const messageHtml = `
+                <div data-message-id="${msg.id}" class="message-item mb-2 p-2 rounded max-w-xs ${isCurrentUser ? 'bg-green-100 ml-auto' : 'bg-white mr-auto'}">
+                    ${msg.file_url ? `
+                        ${msg.file_type && msg.file_type.startsWith('image/') ? `<img src="${msg.file_url}" class="max-w-xs rounded mt-1">` : ''}
+                        ${msg.file_type && msg.file_type.startsWith('video/') ? `<video src="${msg.file_url}" controls class="max-w-xs rounded mt-1"></video>` : ''}
+                        ${msg.file_type && msg.file_type.startsWith('audio/') ? `<audio src="${msg.file_url}" controls class="w-full mt-1"></audio>` : ''}
+                        ${!msg.file_type || (!msg.file_type.startsWith('image/') && !msg.file_type.startsWith('video/') && !msg.file_type.startsWith('audio/')) ? `<a href="${msg.file_url}" target="_blank" class="text-blue-600 underline block mt-1">Download ${msg.file_url.split('/').pop()}</a>` : ''}
+                    ` : ''}
+                    ${msg.content ? `<p class="break-words mt-1">${msg.content}</p>` : ''}
+                    <div class="flex items-center justify-end text-xs text-gray-500 text-right mt-1">
+                        ${new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        ${isCurrentUser ? `<span class="status-icon inline-block ml-2">${msg.is_read ? '✓✓' : '✓'}</span>` : ''}
+                        ${msg.file_url ? `
+                            <button onclick="shareMessage(${msg.id})" class="ml-2 hover:text-blue-500" title="Share file">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path d="M15 8a3 3 0 10-2.977-2.63l-4.94 2.47a3 3 0 100 4.319l4.94 2.47a3 3 0 10.895-1.789l-4.94-2.47a3.027 3.027 0 000-.74l4.94-2.47C13.456 7.68 14.19 8 15 8z" /></svg>
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+            chatLog.insertAdjacentHTML('beforeend', messageHtml);
+        }
+
+        async function sendMessage() {
+            const content = messageInput.value;
+            const file = fileInput.files[0];
+
+            if (!content.trim() && !file) return;
+
+            const formData = new FormData();
+            formData.append('recipient_id', recipientId);
+            formData.append('content', content);
+            if (file) {
+                formData.append('file', file);
+            }
+
+            // Clear inputs immediately for better UX
+            messageInput.value = '';
+            fileInput.value = null;
+
+            try {
+                const response = await fetch("{% url 'send_message_api' %}", {
+                    method: 'POST',
+                    headers: {
+                        // No 'Content-Type' header; browser sets it for FormData
+                        'X-CSRFToken': csrfToken
+                    },
+                    body: formData
+                });
+                if (!response.ok) {
+                    console.error("Failed to send message");
+                    // Optionally restore input values on failure
+                    messageInput.value = content;
+                }
+            } catch (error) {
+                console.error("Error sending message:", error);
+            }
+        }
+
+        window.shareMessage = async function(messageId) {
+            try {
+                const response = await fetch(`/api/share-message/${messageId}/`, {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': csrfToken }
+                });
+                if (!response.ok) throw new Error('Failed to get share link.');
+                
+                const data = await response.json();
+                await navigator.clipboard.writeText(data.share_url);
+                alert('Shareable link copied to clipboard!');
+            } catch (error) {
+                console.error('Sharing failed:', error);
+                alert('Could not create a shareable link.');
+            }
+        }
+
+        async function pollForMessages() {
+            // Use the URL object to correctly encode URL parameters like '+' in timestamps.
+            const url = new URL("{% url 'messages_api' recipient_id=recipient.id %}", window.location.origin);
+            if (lastTimestamp) {
+                url.searchParams.append('last_timestamp', lastTimestamp);
+            }
+
+            try {
+                const response = await fetch(url);
+                if (response.status >= 200 && response.status < 300) {
+                    const data = await response.json();
+                    if (data.messages && data.messages.length > 0) {
+                        data.messages.forEach(renderMessage);
+                        // Get the timestamp of the newest message in the response.
+                        const latestTimestampInResponse = data.messages[data.messages.length - 1].timestamp;
+                        // Only update our timestamp if the new one is actually later.
+                        // This prevents a race condition where a read-receipt update for an old message
+                        // could rewind our timestamp.
+                        if (!lastTimestamp || new Date(latestTimestampInResponse) > new Date(lastTimestamp)) {
+                            lastTimestamp = latestTimestampInResponse;
+                        }
+                        chatLog.scrollTop = chatLog.scrollHeight;
+                    }
+                } else {
+                    console.error("Polling error:", response.statusText);
+                }
+            } catch (error) {
+                console.error("Polling connection error:", error);
+            }
+
+            setTimeout(pollForMessages, 1500);
+        }
+
+        messageSubmit.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keyup', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        chatLog.scrollTop = chatLog.scrollHeight;
+        messageInput.focus();
+        pollForMessages();
+    })();
+</script>
+{% endblock %}

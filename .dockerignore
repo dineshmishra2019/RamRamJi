@@ -1,0 +1,19 @@
+# Git and Docker files
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+
+# Python virtual environment
+.venv
+venv
+
+# Local database and media
+db.sqlite3
+media/
+
+# IDE and OS files
+__pycache__/
+.idea/
+.vscode/
+.DS_Store

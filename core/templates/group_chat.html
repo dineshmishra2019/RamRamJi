@@ -1,0 +1,148 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="flex h-screen">
+    <div class="w-1/4 bg-white border-r">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="text-lg font-bold">Chats</h2>
+            <div>
+                <a href="{% url 'create_group' %}" class="text-blue-500 hover:text-blue-700 mr-4">+ New Group</a>
+                <a href="{% url 'logout' %}" class="text-red-500 hover:text-red-700">Logout</a>
+            </div>
+        </div>
+        <div class="overflow-y-auto">
+            {% for convo in conversations %}
+                {% if convo.type == 'user' %}
+                    <a href="{% url 'chat' convo.obj.id %}" class="block p-4 border-b hover:bg-gray-100">
+                        <p class="font-bold">{{ convo.obj.username }}</p>
+                        {% if convo.last_message %}
+                            <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                {% if convo.last_message.sender == request.user %}You: {% endif %}{{ convo.last_message.content }}
+                            </p>
+                        {% endif %}
+                    </a>
+                {% elif convo.type == 'group' %}
+                    <a href="{% url 'group_chat' convo.obj.id %}" class="block p-4 border-b {% if convo.obj.id == group.id %}bg-gray-200{% else %}hover:bg-gray-100{% endif %}">
+                        <p class="font-bold">{{ convo.obj.name }}</p>
+                        {% if convo.last_message %}
+                            <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                {% if convo.last_message.sender == request.user %}You:{% else %}{{ convo.last_message.sender.username }}:{% endif %} {{ convo.last_message.content }}
+                            </p>
+                        {% endif %}
+                    </a>
+                {% endif %}
+            {% endfor %}
+        </div>
+    </div>
+    <div class="w-3/4 flex flex-col">
+        <div class="p-4 bg-green-500 text-white flex justify-between items-center">
+            <h2>{{ group.name }}</h2>
+        </div>
+        <div id="chat-log" class="flex-1 p-4 overflow-y-auto bg-gray-50">
+            {% for msg in messages %}
+            <div data-message-id="{{ msg.id }}" class="message-item mb-4 p-2 rounded max-w-md {% if msg.sender == request.user %}bg-green-100 ml-auto{% else %}bg-white mr-auto{% endif %}">
+                {% if msg.sender != request.user %}
+                    <p class="text-xs font-bold text-blue-600">{{ msg.sender.username }}</p>
+                {% endif %}
+                <p class="break-words">{{ msg.content }}</p>
+                <div class="text-xs text-gray-500 text-right mt-1">
+                    {{ msg.timestamp|date:"H:i" }}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="p-4 border-t flex">
+            <input id="chat-message-input" type="text" placeholder="Type a message..." class="flex-1 p-2 border rounded-l">
+            <button id="chat-message-submit" class="bg-green-500 text-white p-2 rounded-r hover:bg-green-600">Send</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function () {
+        const groupId = {{ group.id }};
+        const currentUserId = {{ request.user.id }};
+        const chatLog = document.querySelector('#chat-log');
+        const messageInput = document.querySelector('#chat-message-input');
+        const messageSubmit = document.querySelector('#chat-message-submit');
+        let lastTimestamp = '{{ last_msg_timestamp|default_if_none:"" }}';
+
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+        const csrfToken = getCookie('csrftoken');
+
+        function renderMessage(msg) {
+            if (document.querySelector(`[data-message-id="${msg.id}"]`)) return;
+
+            const messageElement = document.createElement('div');
+            messageElement.dataset.messageId = msg.id;
+            messageElement.classList.add('message-item', 'mb-4', 'p-2', 'rounded', 'max-w-md');
+
+            if (msg.sender_id === currentUserId) {
+                messageElement.classList.add('bg-green-100', 'ml-auto');
+            } else {
+                messageElement.classList.add('bg-white', 'mr-auto');
+                const senderP = document.createElement('p');
+                senderP.classList.add('text-xs', 'font-bold', 'text-blue-600');
+                senderP.textContent = msg.sender_username;
+                messageElement.appendChild(senderP);
+            }
+
+            const contentP = document.createElement('p');
+            contentP.classList.add('break-words');
+            contentP.textContent = msg.content;
+            messageElement.appendChild(contentP);
+
+            const timeDiv = document.createElement('div');
+            timeDiv.classList.add('text-xs', 'text-gray-500', 'text-right', 'mt-1');
+            timeDiv.textContent = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            messageElement.appendChild(timeDiv);
+
+            chatLog.appendChild(messageElement);
+        }
+
+        async function sendMessage() {
+            const content = messageInput.value.trim();
+            if (!content) return;
+            messageInput.value = '';
+            await fetch("{% url 'send_message_api' %}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+                body: JSON.stringify({ group_id: groupId, content: content })
+            });
+        }
+
+        async function pollForMessages() {
+            const url = new URL("{% url 'group_messages_api' group_id=group.id %}", window.location.origin);
+            if (lastTimestamp) url.searchParams.append('last_timestamp', lastTimestamp);
+
+            const response = await fetch(url);
+            const data = await response.json();
+            if (data.messages && data.messages.length > 0) {
+                data.messages.forEach(renderMessage);
+                lastTimestamp = data.messages[data.messages.length - 1].timestamp;
+                chatLog.scrollTop = chatLog.scrollHeight;
+            }
+            setTimeout(pollForMessages, 1500);
+        }
+
+        messageSubmit.addEventListener('click', sendMessage);
+        messageInput.addEventListener('keyup', (e) => { if (e.key === 'Enter') sendMessage(); });
+        chatLog.scrollTop = chatLog.scrollHeight;
+        messageInput.focus();
+        pollForMessages();
+    })();
+</script>
+{% endblock %}

@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="flex h-screen">
+    <div class="w-1/4 bg-white border-r">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="text-lg font-bold">Chats</h2>
+            <div>
+                <a href="{% url 'create_group' %}" class="text-blue-500 hover:text-blue-700 mr-4">+ New Group</a>
+                <a href="{% url 'logout' %}" class="text-red-500 hover:text-red-700">Logout</a>
+            </div>
+        </div>
+        <div class="overflow-y-auto">
+            {% for convo in conversations %}
+                {% if convo.type == 'user' %}
+                    {% with user=convo.obj %}
+                    <a href="{% url 'chat' user.id %}" class="block p-4 hover:bg-gray-100 border-b">
+                        <div class="flex justify-between items-center">
+                            <div class="flex-grow pr-4">
+                                <p class="font-bold">{{ user.username }}</p>
+                                {% if convo.last_message %}
+                                    <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                        {% if convo.last_message.sender == request.user %}You: {% endif %}{{ convo.last_message.content }}
+                                    </p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </a>
+                    {% endwith %}
+                {% elif convo.type == 'group' %}
+                    {% with group=convo.obj %}
+                    <a href="{% url 'group_chat' group.id %}" class="block p-4 hover:bg-gray-100 border-b">
+                        <p class="font-bold">{{ group.name }}</p>
+                        {% if convo.last_message %}
+                            <p class="text-sm text-gray-600 truncate {% if convo.unread_count > 0 %}font-bold text-black{% endif %}">
+                                {% if convo.last_message.sender == request.user %}You:{% else %}{{ convo.last_message.sender.username }}:{% endif %} {{ convo.last_message.content }}
+                            </p>
+                        {% endif %}
+                    </a>
+                    {% endwith %}
+                {% endif %}
+            {% empty %}
+                <div class="p-4 text-center text-gray-500">
+                    <p>No conversations yet.</p>
+                    <p class="mt-2">Click "+ New Group" to start a group chat.</p>
+                    <p class="mt-1">Or, start a chat by having another user message you.</p>
+                    </div>
+            {% endfor %}
+        </div>
+    </div>
+    <div class="w-3/4 flex items-center justify-center text-gray-500">
+        Select a contact to start chatting
+    </div>
+</div>
+{% endblock %}
