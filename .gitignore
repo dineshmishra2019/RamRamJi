@@ -36,7 +36,11 @@ db.sqlite3-journal
 /media/
 
 # Environment variables
+venv
+.venv
+.env.example
 .env
+
 
 # IDE / Editor specific files
 .idea/
